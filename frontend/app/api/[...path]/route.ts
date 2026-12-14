@@ -5,6 +5,7 @@ const UPSTREAM_TIMEOUT_MS = 300_000
 
 export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
+export const maxDuration = 300
 
 const SKIP_REQUEST_HEADERS = new Set([
   'host',
