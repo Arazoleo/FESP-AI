@@ -137,6 +137,15 @@ def gerar_relatorio_graduacao(kg, curso: str, dados: Dict,
         except Exception:
             resultado = None
     quadro = (resultado or {}).get("integralizacao")
+    # BCC: o quadro por grupo da auditoria do PPC. O genérico soma todas as
+    # eletivas num balde só e as daria por completas com um grupo em aberto.
+    auditoria = None
+    if curso == "BCC":
+        from .normas import formatura
+        if formatura.aplicavel(dados):
+            auditoria = formatura.quadro(
+                formatura.auditar(dados, dados.get("formatura_decisoes")))
+            quadro = auditoria
     req = requisitos_do_curso(curso, (dados or {}).get("curso", ""))
 
     pdf = _PDF()
@@ -226,7 +235,11 @@ def gerar_relatorio_graduacao(kg, curso: str, dados: Dict,
         )
 
     # 4 - Obrigatórias pendentes (sempre presente, para a numeração não pular)
-    pendentes = (resultado or {}).get("pendentes") or []
+    # "pendentes" é a contagem; as UCs estão em disponiveis + bloqueadas
+    pendentes = ((resultado or {}).get("disponiveis") or []) + (
+        (resultado or {}).get("bloqueadas") or [])
+    if auditoria is not None:
+        pendentes = auditoria["pendentes"]
     pdf.secao("4 - UCs OBRIGATÓRIAS AINDA PENDENTES NA MATRIZ")
     if pendentes:
         for p in pendentes[:14]:
@@ -235,7 +248,7 @@ def gerar_relatorio_graduacao(kg, curso: str, dados: Dict,
             pdf.paragrafo(f"- {nome_uc}{termo}", tamanho=9)
         if len(pendentes) > 14:
             pdf.paragrafo(f"... e mais {len(pendentes) - 14}.", tamanho=8)
-    elif resultado:
+    elif resultado or auditoria:
         pdf.paragrafo(
             "Nenhuma: todas as UCs obrigatórias da matriz constam como aprovadas "
             "no seu histórico. ✓"

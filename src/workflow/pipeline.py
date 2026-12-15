@@ -395,6 +395,35 @@ def build_pipeline(rag_instance):
         from .. import contatos_docentes
         from .. import semantic_router
         from .. import comunicados
+        # FORMATURA com histórico do BCC carregado: auditoria pelas regras do PPC
+        # (grupos, extensão, TCC, AC), inclusive as réplicas ("e se a coordenação
+        # não aceitar essa?"). Só regra, sem embedding: vem antes dos roteadores
+        # semânticos, cuja configuração a frio leva minutos em CPU.
+        _bruta = state.get("question_original") or state.get("question") or question
+        _form = None
+        try:
+            from ..normas import formatura
+            _em_dialogo = _hs is not None and _hs.get("formatura_turno") == _turno - 1
+            if formatura.eh_pergunta(_bruta, _hs, _em_dialogo):
+                _form = formatura.responder(_hs, _bruta)
+        except Exception as e:
+            print(f"[Formatura] falha na auditoria: {e}")
+        if _form:
+            telemetry_incr("agentic_auditoria_formatura")
+            _hs["formatura_turno"] = _turno
+            return {
+                **state,
+                "response": _form["texto"],
+                "intent": "auditoria_formatura",
+                "term": "",
+                "confidence": 1.0,
+                "active_agent": "symbolic_kg",
+                "context": _form["texto"],
+                "sources": ["Histórico Acadêmico (sessão)", "PPC do BCC 2023",
+                            "Trajetória Acadêmica do BCC", "Res. CONSU 246/2023"],
+                "suggestions": _form["suggestions"],
+            }
+
         try:  # intenção por SIMILARIDADE semântica (não por lista de palavras)
             oferta_real.configurar_semantica(getattr(rag_instance, "embeddings", None))
             ac_configurar_semantica(getattr(rag_instance, "embeddings", None))
@@ -1085,7 +1114,9 @@ def build_pipeline(rag_instance):
                 **({"suggestions": _ese["opcoes"]} if _ese.get("opcoes") else {}),
             )
 
-        if is_cr_request(question):
+        # a reescrita de contexto pode trocar o "dele" pela última UC citada
+        # ("qual o CR do professor X?"): vale também a pergunta como foi feita
+        if is_cr_request(pergunta_bruta) or is_cr_request(question):
             fast_label = "cr_consulta"
         elif is_progresso_request(question):
             fast_label = "progresso"
@@ -1408,11 +1439,17 @@ def build_pipeline(rag_instance):
         pergunta = (
             state.get("question_original") or state.get("question") or ""
         )
-        return contexto_para_prompt(
+        contexto = contexto_para_prompt(
             state.get("historico"),
             kg=rag_instance.knowledge_graph,
             incluir_ementas=_refere_proprias_ucs(pergunta),
         )
+        try:
+            from ..normas.formatura import resumo_para_prompt
+            auditoria = resumo_para_prompt(state.get("historico"))
+        except Exception:
+            auditoria = ""
+        return f"{contexto}\n\n{auditoria}" if auditoria else contexto
 
     def disciplinas_node(state: AgentState) -> AgentState:
         question = state.get("enhanced_question") or state.get("question", "")

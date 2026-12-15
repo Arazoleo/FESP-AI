@@ -14,7 +14,7 @@ import re
 import unicodedata
 from typing import Dict, List, Optional, Tuple
 
-_UC_RE = re.compile(r"^(\d{3,4}) - (.+?)\s*$")
+_UC_RE = re.compile(r"^(\d{3,5}) - (.+?)\s*$")
 _DADOS_RE = re.compile(
     r"Docente:.*?\s(\d{3})\s+(DF|DE|E|O|AE)\s+(\d+)\s+(\S+)\s+(\d+)\s+(\d+)\s+"
     r"([\d,.]+)\s+([A-ZÃÕÇ ]+?)\s*$"
@@ -24,9 +24,10 @@ _DADOS_SEM_EXT_RE = re.compile(
     r"([\d,.]+)\s+([A-ZÃÕÇ ]+?)\s*$"
 )
 _DADOS_ADE_RE = re.compile(
-    r"Docente:.*?\s(\d{3})\s+(DF|DE|E|O|AE)\s+(\d+)\s+(\d+)\s+(?:-\s+)?"
+    r"Docente:.*?\s(\d{3})\s+(DF|DE|E|O|AE|AC|AD)\s+(\d+)\s+(?:(-|\d+)\s+)?(\d+)\s+(?:-\s+)?"
     r"(CUMPRIDO|N[ÃA]O\s+CUMPRIDO|EM\s+CURSO)\s*$"
 )
+_GRUPO_DESC_RE = re.compile(r"^(\d{3})\s+(UNIDADE CURRICULAR .+?|ATIVIDADES COMPLEMENTARES)\s*$", re.MULTILINE)
 _SEM_RE = re.compile(
     r"ANO/SEM\s*\|\s*(\d{4})/(\d)\s*Coeficiente de Rendimento \(CR\):\s*([\d.,]+)"
 )
@@ -79,6 +80,8 @@ def parsear_historico(texto: str) -> Optional[Dict]:
     disciplinas: List[Dict] = []
     semestres: List[Dict] = []
     ano_sem_atual = ""
+    atividades: List[Dict] = []      # AC e AC extensionistas: têm horas, não nota
+    nao_lidas: List[str] = []
     uc_pendente: Optional[Tuple[str, str]] = None
 
     for linha in linhas:
@@ -130,14 +133,18 @@ def parsear_historico(texto: str) -> Optional[Dict]:
                             "grupo": made.group(1),
                             "tipo": made.group(2),
                             "ch": int(made.group(3)),
-                            "chext": 0,
-                            "creditos": int(made.group(4)),
+                            "chext": _num(made.group(4)) or 0,
+                            "creditos": int(made.group(5)),
                             "freq": None,
                             "nota": None,
-                            "situacao": re.sub(r"\s+", " ", made.group(5)).strip(),
+                            "situacao": re.sub(r"\s+", " ", made.group(6)).strip(),
                         }
-            if registro:
-                disciplinas.append({
+            if registro is None:
+                nao_lidas.append(f"{codigo} - {nome}")
+            else:
+                destino = (atividades if nome.upper().startswith("ATIVIDADES COMPLEMENTARES")
+                           else disciplinas)
+                destino.append({
                     "codigo": codigo,
                     "nome": nome.title(),
                     "ano_sem": ano_sem_atual,
@@ -172,6 +179,10 @@ def parsear_historico(texto: str) -> Optional[Dict]:
         "semestres": semestres,
         "disciplinas": disciplinas,
         "horas": horas,
+        "atividades": atividades,
+        "linhas_nao_lidas": nao_lidas,
+        "grupos_desc": {c: d for c, d in _GRUPO_DESC_RE.findall(texto or "")},
+        "horas_conferem": _horas_conferem(disciplinas, horas),
     }
     em_curso = [
         {"nome": d["nome"], "creditos": d["creditos"] or 4, "no_kg": False}
@@ -187,6 +198,18 @@ def parsear_historico(texto: str) -> Optional[Dict]:
         and abs(dados["cr_calculado"] - cr_geral) <= 0.05
     )
     return dados
+
+
+def _horas_conferem(disciplinas: List[Dict], horas: Dict) -> Optional[bool]:
+    """As horas das UCs lidas batem com o RESUMO impresso? (None = sem RESUMO)
+    Acusa UC perdida pelo parser, que o CR sozinho não pega."""
+    testes = []
+    for chave, tipo in (("fixas", "DF"), ("eletivas", "DE")):
+        if chave in horas:
+            soma = sum(d["ch"] for d in disciplinas
+                       if d["tipo"] == tipo and d["situacao"] in _SITUACOES_APROVADO)
+            testes.append(soma == horas[chave])
+    return all(testes) if testes else None
 
 
 def calcular_cr(disciplinas: List[Dict]) -> Optional[float]:
@@ -307,6 +330,11 @@ def resumo_historico(dados: Dict) -> str:
     elif sigla == "BCT":
         linhas.append(
             "- Nenhuma UC Eletiva Interdisciplinar ainda (o PPC pede 4)"
+        )
+    if dados.get("linhas_nao_lidas"):
+        linhas.append(
+            "- ⚠ Não consegui ler: " + "; ".join(dados["linhas_nao_lidas"][:5])
+            + " - essas ficam fora das contas"
         )
     if horas.get("ac"):
         linhas.append(
@@ -568,6 +596,8 @@ def _norm(text: str) -> str:
 
 _CR_CUES_RES = [re.compile(p) for p in (
     r"\bmeu\s+(?:cr|coeficiente)\b",
+    # quem pergunta pode ser a coordenação, com o histórico de um(a) aluno(a)
+    r"\b(?:cr|coeficiente(?:\s+de\s+rendimento)?)\s+(?:geral\s+)?(?:del[ea]|d(?:o|a|ess[ea]|est[ea])\s+(?:alun|estudant)\w+)\b",
     r"\b(?:qual|quanto)\s+(?:e|eh|esta|ta)\s+(?:o\s+)?(?:meu\s+)?cr\b",
     r"\bcoeficiente\s+de\s+rendimento\b.*\bmeu\b",
     r"\bcalcul\w+\s+(?:o\s+)?(?:meu\s+)?cr\b",

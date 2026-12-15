@@ -17,6 +17,8 @@ import re
 import unicodedata
 from typing import Dict, List, Optional, Tuple
 
+from .normas.nomes_uc import chave as chave_uc
+
 
 def _norm(text: str) -> str:
     t = "".join(
@@ -31,6 +33,9 @@ _PLACEHOLDERS_MATRIZ = {
     "eletivas interdisciplinares", "optativa", "optativas",
     "uc eletiva", "uc optativa",
 }
+
+# "Eletiva IV", "Interdisciplinar Extensionista": vagas da matriz, não UCs.
+_VAGA_MATRIZ = re.compile(r"^(?:eletiva [ivx]+|interdisciplinar extensionista.*)$")
 
 BCT_EXTRAS_PPC2023 = {"extensao_h": 240, "interdisciplinares": 4}
 
@@ -113,7 +118,7 @@ def _matriz_do_curso(kg, curso: str) -> Optional[Dict[str, Dict]]:
             nome = d.get("nome")
             if not nome:
                 continue
-            if _norm(nome) in _PLACEHOLDERS_MATRIZ:
+            if _norm(nome) in _PLACEHOLDERS_MATRIZ or _VAGA_MATRIZ.match(_norm(nome)):
                 continue
             key = kg._normalize_text(nome)
             try:
@@ -132,6 +137,10 @@ def auditar_progresso(kg, curso: str, cursadas: List[str],
         return None
     norm = kg._normalize_text
 
+    # o histórico e a matriz grafam a mesma UC de formas diferentes
+    # ("TCC I" x "Trabalho de Conclusão de Curso I")
+    por_chave = {chave_uc(v["nome"]): k for k, v in info.items()}
+
     cursadas_norm = set()
     eletivas_cursadas = []
     desconhecidas = []
@@ -139,6 +148,7 @@ def auditar_progresso(kg, curso: str, cursadas: List[str],
         if not c or not c.strip():
             continue
         k = norm(c)
+        k = k if k in info else por_chave.get(chave_uc(c), k)
         if k in info:
             cursadas_norm.add(k)
             continue

@@ -312,9 +312,26 @@ class MultiAgentRAG:
         if not pode_ser_composta(pergunta_bruta):
             return None
         telemetry.incr("decompose_candidata")
+        # confirmação da auditoria de formatura: frase exata, não se fatia
+        try:
+            from .normas.formatura import eh_confirmacao
+            if eh_confirmacao(pergunta_bruta, historico):
+                return None
+        except Exception:
+            pass
         subs = decompor_pergunta(pergunta_bruta, self.llm, telemetry.incr)
         if not subs:
             return None
+        # Subperguntas todas sobre a formatura do histórico carregado são UMA
+        # pergunta: a auditoria responde inteira, e fatiar perde o contexto.
+        try:
+            from .normas.formatura import eh_pergunta as _eh_formatura
+            if (_eh_formatura(pergunta_bruta, historico)
+                    and all(_eh_formatura(s, historico, True) for s in subs)):
+                telemetry.incr("decompose_formatura_unica")
+                return None
+        except Exception:
+            pass
         print(f"[Decomposer] pergunta composta -> {len(subs)} subperguntas: {subs}")
 
         resultados = []
@@ -328,6 +345,10 @@ class MultiAgentRAG:
                     _sub=True,
                 )
             )
+        # a réplica à auditoria vale mesmo que outra subpergunta tenha vindo depois
+        if isinstance(historico, dict) and any(
+                r.get("intent") == "auditoria_formatura" for r in resultados):
+            historico["formatura_turno"] = historico.get("_turno", 0)
         combinado = combinar_respostas(subs, resultados)
         from .workflow.coverage import combinar_coberturas
         combinado["cobertura"] = combinar_coberturas(
