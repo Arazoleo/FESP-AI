@@ -12,6 +12,8 @@ _SINONIMOS = (
     (r"^ciencia tecnologia sociedade meio ambiente$", "ciencia tecnologia sociedade ambiente"),
     (r"^serie equacao diferencial$", "serie equacao diferencial ordinaria"),
     (r"\bux$", ""),
+    # PPC 2023, 7.4: a eletiva virou a fixa "... e Experiência do Usuário"
+    (r"^interacao humano computador$", "interacao humano computador experiencia usuario"),
 )
 
 

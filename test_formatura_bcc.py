@@ -23,6 +23,7 @@ if "src" not in sys.modules:      # evita o src/__init__ (RAG inteiro)
     sys.modules["src"] = pkg
 
 from src import historico as h  # noqa: E402
+from src.normas import ficha_aluno as fa  # noqa: E402
 from src.normas import formatura as f  # noqa: E402
 from src.normas.nomes_uc import chave  # noqa: E402
 
@@ -242,7 +243,7 @@ def test_detecta_perguntas_de_formatura():
               "o que falta no grupo 2?", "quais eletivas faltam?", "quantas horas tem no eixo 2"):
         assert f.eh_pergunta(p, d), p
     for p in ("qual o meu CR?", "quem é o professor de compiladores?", "qual a ementa de Otimização Linear?",
-              "e se eu reprovar em TCC II, quando me formo?", "qual o prazo máximo para me formar?"):
+              "como funciona o trancamento?", "quais as obrigatórias do BCC?"):
         assert not f.eh_pergunta(p, d), p
     assert not f.eh_pergunta("já posso me formar?", None)
 
@@ -426,7 +427,7 @@ def test_nome_de_uc_com_cara_de_verbo():
 def test_ano_de_ingresso(ano, avisa):
     d = h.parsear_historico(texto(COMPLETO).replace("ingresso: 2026", f"ingresso: {ano}"))
     r = f.formatar(f.auditar(d))
-    assert ("Confirme qual matriz" in r) == avisa
+    assert ("segue esta mesma matriz" in r) == avisa
     assert any("matriz" in c["obs"] for c in f.quadro(f.auditar(d))["componentes"]) == avisa
 
 
@@ -499,3 +500,96 @@ def test_confirmacao_vale_so_na_conversa_que_a_ofereceu():
     outra = _duas()
     f.responder(outra, frase)
     assert _dec(outra) == ([], [])
+
+
+# ------------------------------------------------ ficha do(a) estudante
+
+@pytest.mark.parametrize("p,tipo", [
+    ("ele tem alguma reprovação?", "reprovacoes"), ("o Pedro reprovou em alguma coisa?", "reprovacoes"),
+    ("quantas horas de extensão ele tem?", "extensao"), ("ele já cumpriu as atividades complementares?", "ac"),
+    ("quais eletivas ele fez?", "eletivas"), ("quais obrigatórias ele ainda não fez?", "fixas"),
+    ("ele já fez o TCC I?", "tcc"), ("o que ele está cursando agora?", "cursando"),
+    ("ele está dentro do prazo de integralização?", "prazo"), ("quantos semestres ele já cursou?", "prazo"),
+    ("qual o prazo máximo para me formar?", "prazo"), ("ele precisa fazer estágio?", "estagio"),
+    ("ele fez o ENADE?", "enade"), ("ele precisa de LIBRAS?", "libras"), ("quais foram as notas dele?", "notas"),
+    ("qual a nota dele em Compiladores?", "uc"), ("ele fez Realidade Virtual e Aumentada?", "uc"),
+    ("e se ele reprovar no TCC II?", "se_reprovar"), ("resuma a situação desse aluno", "resumo")])
+def test_consulta_da_coordenacao(p, tipo):
+    d = _sessao()
+    assert fa.classificar(d, p) == tipo and f.eh_pergunta(p, d)
+    assert f.responder(d, p)["texto"]
+
+
+@pytest.mark.parametrize("p", [
+    "ele pode trancar a matrícula?", "quem é o professor de Compiladores?", "quais as obrigatórias do BCC?",
+    "o estágio é obrigatório na engenharia de computação?", "qual a ementa de Compiladores?",
+    "a coordenação não aceitou a Inferência", "o que falta para ele se formar?"])
+def test_consulta_nao_invade_outros_assuntos(p):
+    assert fa.classificar(_sessao(), p) is None
+
+
+def test_reprovacao_aparece_com_nota_e_recuperacao():
+    t = texto(COMPLETO) .replace("RESUMO", "9999 - UC QUALQUER\nDocente: X Titulação: Doutorado 102 DE 72 - 4 90 3,0 REPROVADO\nRESUMO", 1)
+    r = f.responder(h.parsear_historico(t), "ele tem reprovação?")["texto"]
+    assert "1 reprovação" in r and "nota 3,0" in r and "não recuperada" in r
+    assert "Nenhuma reprovação" in f.responder(_sessao(), "ele tem reprovação?")["texto"]
+
+
+def test_supor_reprovacao_refaz_a_conta_sem_gravar():
+    d = hist(COMPLETO, em_curso={"3582"})
+    assert f.auditar(d)["nivel"] == "apto_se_concluir"
+    r = f.responder(d, "e se ele reprovar no TCC II?")["texto"]
+    assert "Supondo reprovação" in r and "inviável" in r and "TCC II" in r
+    assert f.auditar(d)["nivel"] == "apto_se_concluir"
+
+
+def test_reprovar_em_uc_que_sobra_nao_muda_a_formatura():
+    d = hist(COMPLETO + [INFERENCIA], em_curso={"4401"})
+    assert "não muda a situação" in f.responder(d, "e se ele reprovar em Inferência?")["texto"]
+
+
+def test_quem_veio_do_bct_conta_desde_o_primeiro_semestre():
+    d = h.parsear_historico(texto(COMPLETO).replace("ANO/SEM | 2025/1", "ANO/SEM | 2019/1"))
+    assert d["ano_ingresso"] == 2026
+    assert "Entrada em 2019" in f.formatar(f.auditar(d))
+    r = f.responder(d, "ele está no prazo?")["texto"]
+    assert "2019/1" in r and "2024/2" in r and "ingresso no BCT" in r
+
+
+# ------------------------------------------------------ texto do PPC 2025
+
+def _antigo(ano, nome="BIOÉTICA", ch=72):
+    """Duas interdisciplinares SEM extensão, cursadas em `ano`, no lugar de 144h do PPC."""
+    uc = [("77001", nome + " A", "182", "DE", ch, 0), ("77002", nome + " B", "182", "DE", ch, 0)]
+    return h.parsear_historico(texto(INTER[:2] + uc + G1 + G2 + G3 + EXT).replace("2025/1", f"{ano}/1"))
+
+
+def test_interdisciplinar_anterior_a_2023_pode_contar():
+    a = f.auditar(_antigo(2021))
+    assert a["nivel"] == "apto_se_deferir"
+    assert a["deferir"] == [("77001", "inter"), ("77002", "inter")]
+    assert "seção 7.4" in f.formatar(a) and "Composição" not in f.formatar(a)
+    assert f.auditar(_antigo(2024))["nivel"] == "nao_apto"
+
+
+def test_composicao_das_interdisciplinares():
+    assert "Composição" not in f.formatar(f.auditar(hist(COMPLETO)))
+    d = hist([INTER[0], INTER[2]] + G1 + G2 + G3 + EXT, extras=ACE)   # 36 + 72 + 3 x 36
+    r = f.formatar(f.auditar(d))
+    assert "duas de 72h" in r and "falta uma interdisciplinar de 72h" in r
+
+
+def test_eletiva_extensionista_fora_das_citadas_pede_apreciacao():
+    outra = ("77003", "UC EXTENSIONISTA QUALQUER", "102", "DE", 36, 20)
+    assert "apreciação da comissão" in f.formatar(f.auditar(hist(INTER + G1 + G2 + G3 + [outra])))
+    assert "apreciação da comissão" not in f.formatar(f.auditar(hist(COMPLETO)))
+
+
+def test_ihc_antiga_vale_como_fixa():
+    nome = next(u["nome"] for u in f.seed()["fixas"] if "Humano" in u["nome"])
+    antiga = ("77004", "INTERFACE HUMANO-COMPUTADOR", "102", "DE", 72, 0)
+    assert f.auditar(hist(COMPLETO + [antiga], sem_fixas={nome}))["nivel"] == "apto"
+
+
+def test_grupo_4_e_a_extensionista():
+    assert f.responder(_sessao(), "o que falta no grupo 4?")["texto"].startswith("### Eletiva Extensionista")

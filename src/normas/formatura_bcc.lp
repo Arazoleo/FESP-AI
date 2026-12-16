@@ -1,4 +1,4 @@
-% Integralização do BCC (PPC 2023): que UC pode contar em que componente, e o
+% Integralização do BCC (PPC 2025, matriz 2023): que UC pode contar em que componente, e o
 % que falta para colar grau.
 %
 % Avaliado em duas passadas por formatura.py:
@@ -18,17 +18,18 @@
 %   prereq_de(C,D,G)           C é pré-requisito oficial de D, e D é da lista de G
 %   fixa_bmc(C)                fixa específica da Matemática Computacional
 %   afinidade(C,G,P) limiar(L) percentil da afinidade de ementa com o grupo G
+%   antes_2023(C)              cursada antes de 2023 por quem entrou no BCT antes de 2023
 %   negada(C,R) deferida(C,R)  decisão da coordenação informada na conversa
 %   valida(C)                  concluída (ou em curso, no cenário que a supõe)
 %   exigido(R,H) alocada(C,R,H)   componentes de eletivas
 %   minimo(Comp,H) horas(Comp,H)  ac | extensao, lidos do resumo do histórico
 % Componentes R: g1 g2 g3 ext inter.
 
-%! fixa | PPC do BCC 2023, matriz curricular | UC obrigatória do BCC/BCT: nunca conta como eletiva.
+%! fixa | PPC do BCC 2025, matriz curricular | UC obrigatória do BCC/BCT: nunca conta como eletiva.
 e_fixa(C) :- corresponde(C, _).
 eletiva(C) :- uc(C), not e_fixa(C).
 
-%! lista_ppc | PPC do BCC 2023, listas dos Grupos 1 a 3 | A UC está na lista oficial do grupo.
+%! lista_ppc | PPC do BCC 2025, listas dos Grupos 1 a 3 | A UC está na lista oficial do grupo.
 oficial(C, G) :- eletiva(C), lista(C, G).
 
 %! registro_hist | Histórico Acadêmico, código de grupo | O próprio histórico registra a UC nesse grupo do BCC.
@@ -37,10 +38,10 @@ oficial(C, G) :- eletiva(C), registro(C, G).
 %! g1_em_g2 | Trajetória Acadêmica do BCC, Tabela 2 | O Grupo 2 aceita qualquer eletiva do Grupo 1.
 oficial(C, g2) :- oficial(C, g1).
 
-%! ext15 | PPC do BCC 2023, Eletiva Extensionista | Vale qualquer UC da UNIFESP com pelo menos 15h de extensão.
+%! ext15 | PPC do BCC 2025, Eletiva Extensionista | Vale qualquer UC da UNIFESP com pelo menos 15h de extensão.
 oficial(C, ext) :- eletiva(C), ext(C, X), X >= 15.
 
-%! inter_ppc | PPC do BCC 2023, interdisciplinares extensionistas | A UC está entre as interdisciplinares extensionistas do PPC.
+%! inter_ppc | PPC do BCC 2025, interdisciplinares extensionistas | A UC está entre as interdisciplinares extensionistas do PPC.
 oficial(C, inter) :- eletiva(C), lista_inter(C).
 
 %! deferida | (decisão da coordenação informada na conversa) | Enquadramento deferido.
@@ -67,6 +68,9 @@ pode_contar(C, g2, bmc) :- candidata(C, g2), fixa_bmc(C), not oficial(C, g2), no
 %! inf_ementa | (inferência: afinidade de ementa) | A ementa é tão próxima das UCs oficiais do grupo quanto a mediana delas entre si.
 pode_contar(C, G, ementa) :- candidata(C, G), afinidade(C, G, P), limiar(L), P >= L, not oficial(C, G), not negada(C, G).
 
+%! inter_pre2023 | PPC do BCC 2025, seção 7.4 | Entrada no BCT antes de 2023: interdisciplinares cursadas antes de 2023 podem ser consideradas extensionistas.
+pode_contar(C, inter, ppc) :- eletiva(C), interdisciplinar(C), antes_2023(C), not oficial(C, inter), not negada(C, inter).
+
 %! inf_inter | (inferência: classificação da DAE) | Interdisciplinar com carga 100% extensionista, mas fora das listadas no PPC.
 pode_contar(C, inter, dae) :- eletiva(C), interdisciplinar(C), ext(C, H), ch(C, H), not oficial(C, inter), not negada(C, inter).
 
@@ -75,11 +79,11 @@ pode_contar(C, inter, ace) :- ace(C), not oficial(C, inter), not negada(C, inter
 
 % ------------------------------------------------------------------ veredito
 
-%! exige_fixas | Art. 104; PPC do BCC 2023, matriz curricular | Toda UC fixa tem de ser cumprida.
+%! exige_fixas | Art. 104; PPC do BCC 2025, matriz curricular | Toda UC fixa tem de ser cumprida.
 fixa_cumprida(F) :- fixa(F), corresponde(C, F), valida(C).
 falta_fixa(F) :- fixa(F), not fixa_cumprida(F).
 
-%! exige_horas | Art. 104; PPC do BCC 2023, carga mínima por componente | Cada componente de eletivas tem de atingir a carga mínima.
+%! exige_horas | Art. 104; PPC do BCC 2025, carga mínima por componente | Cada componente de eletivas tem de atingir a carga mínima.
 falta_h(R, E - S) :- exigido(R, E), S = #sum { H, C : alocada(C, R, H) }, S < E.
 falta_h(R, E - H) :- minimo(R, E), horas(R, H), H < E.
 

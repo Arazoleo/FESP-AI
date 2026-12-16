@@ -481,13 +481,23 @@ def chat(request: ChatRequest):
         for msg in history:
             context_resolver.update_context(conversation_id, msg['content'], msg['role'])
         
-        enhanced_question, was_modified = context_resolver.resolve_question(
+        # sobre o histórico carregado, a auditoria lê a pergunta como foi feita:
+        # reescrever "dele" só gastaria uma chamada de LLM
+        _do_aluno = False
+        try:
+            from .normas import formatura as _formatura
+            _h = historicos.get(conversation_id)
+            _do_aluno = _formatura.eh_pergunta(
+                request.message, _h, bool(_h) and _h.get("formatura_turno") == _h.get("_turno", 0))
+        except Exception:
+            pass
+        enhanced_question, was_modified = (request.message, False) if _do_aluno else context_resolver.resolve_question(
             request.message, 
             conversation_id, 
             history
         )
         
-        if not was_modified and context_resolver.is_ambiguous_question(request.message):
+        if not _do_aluno and not was_modified and context_resolver.is_ambiguous_question(request.message):
             if rag and rag.llm:
                 enhanced_question = context_resolver.rewrite_with_llm(
                     request.message,

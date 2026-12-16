@@ -217,7 +217,7 @@ def main():
                      for t in (20, 30, 40, 50)}} for g in exemplos}
 
     json.dump({
-        "fonte": ["PPC do BCC 2023", "Trajetória Acadêmica (página oficial do BCC)",
+        "fonte": ["PPC do BCC 2025", "Trajetória Acadêmica (página oficial do BCC)",
                   "Quadro de UCs da DAE-SJC"],
         "modelo_embedding": modelo, "calibracao": calib,
         "fixas": fixas, "grupos": grupos, "inter_ext": inter_ext, "fixas_bmc": fixas_bmc,

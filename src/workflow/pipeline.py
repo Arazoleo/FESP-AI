@@ -419,7 +419,7 @@ def build_pipeline(rag_instance):
                 "confidence": 1.0,
                 "active_agent": "symbolic_kg",
                 "context": _form["texto"],
-                "sources": ["Histórico Acadêmico (sessão)", "PPC do BCC 2023",
+                "sources": ["Histórico Acadêmico (sessão)", "PPC do BCC 2025",
                             "Trajetória Acadêmica do BCC", "Res. CONSU 246/2023"],
                 "suggestions": _form["suggestions"],
             }

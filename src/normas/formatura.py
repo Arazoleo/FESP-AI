@@ -38,15 +38,17 @@ EXTENSAO_H = 321          # 10% da carga total
 INTER_H = 216
 EXT_H = 36
 LIMIAR_AFINIDADE = 50     # percentil: ao menos a mediana das UCs oficiais do grupo
-PESO = {"prereq": 95, "bmc": 85, "dae": 90, "ace": 60}
+PESO = {"ppc": 98, "prereq": 95, "bmc": 85, "dae": 90, "ace": 60}
 
 ROTULO = {
     "g1": "Grupo 1 (Limitadas da Computação)",
     "g2": "Grupo 2 (Matemática e Computação)",
     "g3": "Grupo 3 (Humanas, Econômicas e Sociais)",
-    "ext": "Eletiva Extensionista",
+    "ext": "Eletiva Extensionista (Grupo 4)",
     "inter": "Interdisciplinares Extensionistas",
 }
+# citadas no PPC para a Eletiva Extensionista; as demais passam pela comissão (p. 32)
+_EXT_PPC = {chave(n) for n in ("Internet das Coisas", "Desenvolvimento de Games", "Sistemas Embarcados")}
 CURTO = {"g1": "Grupo 1", "g2": "Grupo 2", "g3": "Grupo 3",
          "ext": "Eletiva Extensionista", "inter": "Interdisciplinares Extensionistas"}
 EM = {"g1": "no Grupo 1", "g2": "no Grupo 2", "g3": "no Grupo 3",
@@ -166,6 +168,8 @@ def _fatos_base(hist: Dict, ucs: List[Dict], decisoes: Dict) -> List[str]:
             f.append(f"no_catalogo({c})")
         if str(u.get("grupo")) == "182" or (cod and s["catalogo"][cod]["interdisciplinar"]):
             f.append(f"interdisciplinar({c})")
+            if u.get("antes_2023"):
+                f.append(f"antes_2023({c})")
         f += [f"prereq_de({c},{_q(alvo)},{g})" for alvo, g in idx["prereq"].get(cod, [])]
         if chave(nome) in idx["bmc"]:
             f.append(f"fixa_bmc({c})")
@@ -203,7 +207,10 @@ def _alocar(opcoes: List[Tuple], exigido: Dict[str, int], ordem: Dict[str, int])
 
 def _horas_para(u: Dict, req: str) -> int:
     # nas interdisciplinares o PPC conta horas de extensão (216 h/extensão)
-    return int(u.get("chext") or 0) if req == "inter" else int(u.get("ch") or 0)
+    # e, para as cursadas antes de 2023, a carga da UC (ainda não havia hora de extensão)
+    if req == "inter" and not u.get("antes_2023"):
+        return int(u.get("chext") or 0)
+    return int(u.get("ch") or 0)
 
 
 def _horas_ac(hist: Dict) -> int:
@@ -214,9 +221,20 @@ def _horas_ac(hist: Dict) -> int:
     return ac or int((hist.get("horas") or {}).get("ac") or 0)
 
 
+def _ano_inicial(hist: Dict) -> Optional[int]:
+    """Quem veio do BCT tem no histórico o ano da progressão; vale o primeiro semestre cursado."""
+    anos = [int(str(d["ano_sem"])[:4]) for d in hist.get("disciplinas") or []
+            if re.match(r"^\d{4}/", str(d.get("ano_sem") or ""))]
+    anos += [hist["ano_ingresso"]] if hist.get("ano_ingresso") else []
+    return min(anos) if anos else None
+
+
 def auditar(hist: Dict, decisoes: Optional[Dict] = None) -> Dict:
     decisoes = decisoes or {}
     s, ucs = seed(), _ucs(hist)
+    if (_ano_inicial(hist) or ANO_PPC) < ANO_PPC:
+        for u in ucs:
+            u["antes_2023"] = str(u.get("ano_sem") or "9999")[:4] < str(ANO_PPC)
     por_cod = {u["codigo"]: u for u in ucs}
     base = _fatos_base(hist, ucs, decisoes)
     opcoes = _motor().avaliar(base)
@@ -281,7 +299,7 @@ def auditar(hist: Dict, decisoes: Optional[Dict] = None) -> Dict:
         "final": final, "decisoes": decisoes,
         "nao_lidas": hist.get("linhas_nao_lidas") or [],
         "horas_conferem": hist.get("horas_conferem"),
-        "ano_ingresso": hist.get("ano_ingresso"),
+        "ano_ingresso": _ano_inicial(hist),
     }
 
 
@@ -323,9 +341,12 @@ def _evidencia(a: Dict, c: str, req: str) -> str:
         viz = _lista(af["vizinhos"][req[1]][:2])
         partes.append(f"a ementa é próxima das UCs oficiais do grupo (percentil "
                       f"{af['pct'][req[1]]} entre elas; lembra {viz})")
-    if "dae" in vias:
-        partes.append("é interdisciplinar e 100% extensionista, mas não está entre as citadas "
-                      "no PPC (PEPICT I e II, Práticas em Projetos Extensionistas I e II)")
+    if "ppc" in vias:
+        partes.append("é interdisciplinar e foi cursada antes de 2023 por quem já estava no BCT; o PPC "
+                      "(seção 7.4) diz que pode ser considerada extensionista")
+    elif "dae" in vias:
+        partes.append("é interdisciplinar e 100% extensionista; não está entre as citadas no PPC (PEPICT I e "
+                      "II, Práticas em Projetos Extensionistas I e II), mas o PPC diz que essa lista não é fechada")
     if "ace" in vias:
         partes.append("são horas de extensão lançadas como UC, mas o PPC pede UC interdisciplinar")
     return "; ".join(partes)
@@ -386,20 +407,47 @@ def _linha_horas(rotulo: str, feito: int, exigido: int) -> str:
 
 
 def _aviso_ingresso(a: Dict) -> str:
-    """A auditoria só conhece o PPC 2023. Não há no repositório a regra do BCC para
-    quem entrou antes; o BCT tem matriz de transição para ingressantes até 2-2022."""
+    """PPC 2025, seção 7.4: quem entrou no BCT antes de 2023 segue esta mesma matriz, e as
+    interdisciplinares cursadas antes de 2023 podem valer como extensionistas."""
     ano = a["ano_ingresso"]
     if ano and ano >= ANO_PPC:
         return ""
-    quem = f"o ingresso foi em {ano}" if ano else "não encontrei o ano de ingresso no histórico"
-    return (f"⚠ **Confirme qual matriz se aplica:** {quem}, e esta conta usa só o PPC {ANO_PPC}. Quem entrou "
-            "antes pode seguir outra matriz, com exigências diferentes (por exemplo, de extensão).")
+    if not ano:
+        return ("⚠ **Não encontrei o ano de ingresso no histórico.** Para quem entrou no BCT antes de 2023, as "
+                "interdisciplinares cursadas antes de 2023 podem valer como extensionistas (PPC, seção 7.4).")
+    return (f"**Entrada em {ano}:** pelo PPC (seção 7.4), segue esta mesma matriz de {ANO_PPC}, e as eletivas "
+            "interdisciplinares cursadas antes de 2023 podem ser consideradas extensionistas. O PPC não traz dispensa "
+            f"das {EXTENSAO_H}h de extensão para esse caso; confirme com a coordenação se faltarem.")
+
+
+def _aviso_composicao(a: Dict) -> str:
+    """O PPC (p. 31) não pede só 216h: pede duas interdisciplinares de 36h e duas de 72h."""
+    usadas = [a["ucs"][c] for c, q, *_ in a["final"]["alocacao"] if q == "inter"]
+    soma = sum(_horas_para(u, "inter") for u in usadas)
+    grandes = sum(int(u.get("ch") or 0) >= 72 for u in usadas)
+    if soma < INTER_H or (len(usadas) >= 4 and grandes >= 2):
+        return ""
+    quais = _lista([f"{_exibir(u['nome'])} ({int(u.get('ch') or 0)}h)" for u in usadas])
+    return (f"⚠ **Composição das interdisciplinares:** o PPC pede duas UCs de 36h e **duas de 72h**. As que contei "
+            f"somam {soma}h, mas com {grandes} de 72h: {quais}. A coordenação precisa aceitar também essa "
+            "combinação; sem isso, falta uma interdisciplinar de 72h." if grandes == 1 else
+            f"⚠ **Composição das interdisciplinares:** o PPC pede duas UCs de 36h e **duas de 72h**. As que contei "
+            f"somam {soma}h em outra combinação: {quais}. A coordenação precisa aceitar também essa combinação.")
+
+
+def _aviso_ext(a: Dict) -> str:
+    fora = [_n(a, c) for c, q, *_ in a["final"]["alocacao"]
+            if q == "ext" and chave(a["ucs"][c]["nome"]) not in _EXT_PPC]
+    if not fora:
+        return ""
+    return (f"**Eletiva Extensionista:** {_lista(fora)} tem as 15h de extensão exigidas, mas não é uma das citadas no "
+            "PPC, que pede apreciação da comissão do curso nesse caso.")
 
 
 def formatar(a: Dict) -> str:
     s, hoje, curso = seed(), a["cenarios"]["hoje"], a["cenarios"]["em_curso"]
     pct = int(100 * a["cumprido_h"] / TOTAL_H)
-    L = ["### Auditoria de formatura: BCC (PPC 2023)", "", _CABECA[a["nivel"]], ""]
+    L = ["### Auditoria de formatura: BCC (PPC 2025, matriz 2023)", "", _CABECA[a["nivel"]], ""]
     if _aviso_ingresso(a):
         L += [_aviso_ingresso(a), ""]
     if a["horas_conferem"] is not True:
@@ -425,6 +473,9 @@ def formatar(a: Dict) -> str:
             L.append(f"\nSem nenhum desses aceites, faltaria cursar {_lista(sem)}.")
         L.append("")
 
+    for aviso in (_aviso_composicao(a), _aviso_ext(a)):
+        if aviso:
+            L += [aviso, ""]
     L += ["| Componente | Cumprido | Exigido | Situação |", "|---|---|---|---|"]
     tot = sum(f["ch"] for f in s["fixas"])
     feitas = tot - sum(s["fixas"][i]["ch"] for i in hoje["falta_fixas"])
@@ -449,7 +500,7 @@ def formatar(a: Dict) -> str:
              for c, q in d.get(k, []) if c in a["ucs"]]
     if ditas:
         L.append(f"\n*Considerando o que foi confirmado nesta conversa: {'; '.join(ditas)}.*")
-    L.append("\n*Regras: PPC do BCC 2023, Trajetória Acadêmica do curso e Res. CONSU 246/2023 "
+    L.append("\n*Regras: PPC do BCC 2025, Trajetória Acadêmica do curso e Res. CONSU 246/2023 "
              "(Arts. 104 e 160). A decisão final é da coordenação.*")
     return "\n".join(L)
 
@@ -473,7 +524,7 @@ def quadro(a: Dict) -> Dict:
     linhas.append(("Atividades Complementares do BCC", min(a["ac"], AC_H), AC_H, ""))
     comps = [{"nome": n, "cumprido": c, "exigido": e, "unidade": "h", "ok": c >= e, "obs": o}
              for n, c, e, o in linhas]
-    return {"fonte": "PPC do BCC 2023", "total_h": TOTAL_H, "componentes": comps,
+    return {"fonte": "PPC do BCC 2025", "total_h": TOTAL_H, "componentes": comps,
             "pendentes": [{"nome": s["fixas"][i]["nome"], "termo": s["fixas"][i]["termo"]}
                           for i in hoje["falta_fixas"]]}
 
@@ -577,7 +628,7 @@ _OBJETO = re.compile(
 _QUADRO = re.compile(
     r"\bmeu\s+progresso\b|\bapt[oa]\b(?!\s+(?:a|para|pra)\s+(?:cursar|fazer|pegar|me\s+matricul|matricul))|"
     r"\bpendenci\w+\b|\bresolver\b.*\bcoordenacao\b|\beletivas?\b.*\bfalta|\bfalta\w*\b.*\beletivas?\b")
-_GRUPO = re.compile(r"\b(?:grupo|eixo)\s*(1|2|3|iii|ii|i)\b")
+_GRUPO = re.compile(r"\b(?:grupo|eixo)\s*(1|2|3|4|iii|iv|ii|i)\b")
 # citar um grupo só interessa aqui quando se fala do andamento de alguém
 _ANDAMENTO = re.compile(
     r"\b(?:falta\w*|horas?|cont[ao]\w*|cumpr\w+|fech\w+|complet\w+|tenho|tem|fiz|fez|meu|minhas?|del[ea]|"
@@ -635,8 +686,8 @@ def aplicavel(hist: Optional[Dict]) -> bool:
 def _req_citado(q: str) -> Optional[str]:
     m = _GRUPO.search(q)
     if m:
-        g = m.group(1)
-        return "g" + (g if g.isdigit() else str(len(g)))
+        g = {"i": "1", "ii": "2", "iii": "3", "iv": "4"}.get(m.group(1), m.group(1))
+        return "ext" if g == "4" else f"g{g}"      # o PPC chama a extensionista de Grupo 4
     if re.search(r"\binterdisciplinar\w*", q):
         return "inter"
     if re.search(r"\beletivas?\s+extensionistas?\b", q):
@@ -658,7 +709,7 @@ def _ucs_citadas(hist: Dict, pergunta: str) -> List[str]:
     cheias = [c for c in cheias if not any(o != c and f" {ucs[c]} " in f" {ucs[o]} " for o in cheias)]
     for c in cheias:
         alvo = alvo.replace(f" {ucs[c]} ", "  ")
-    if not cheias and re.search(r"\bace\b|\bcomplementar\w*\s+extensionista", _fold(pergunta)):
+    if not cheias and re.search(r"\bace\b|\b(?:complementar\w*|atividades?)\s+extensionista", _fold(pergunta)):
         return [u["codigo"] for u in _ucs(hist) if u["ace"]]
     freq: Dict[str, int] = {}
     for k in ucs.values():
@@ -697,6 +748,9 @@ def eh_pergunta(pergunta: str, hist: Optional[Dict], em_dialogo: bool = False) -
     q = _fold(pergunta)
     if eh_confirmacao(pergunta, hist) or q.startswith("confirmar:"):
         return True
+    from . import ficha_aluno
+    if ficha_aluno.classificar(hist, pergunta, em_dialogo):
+        return True
     if _OUTRO_TEMA.search(q):
         return False
     if _REFAZ.search(q):
@@ -721,7 +775,7 @@ def _ler_decisao(hist: Dict, q: str) -> Optional[Dict]:
     None: não é decisão. Senão {"tipo", "itens": [(nega, trecho)]}, com tipo "ok",
     "pendente" (ainda sem resposta) ou "ambigua". A leitura é só uma suposição: quem
     grava é a confirmação por frase exata (`eh_confirmacao`)."""
-    if _INTERROGA.search(q) or re.search(r"\bpor que\b", q):
+    if (_INTERROGA.search(q) and not re.search(r"^o que (?:acontece|muda)\b.*\bse\b", q)) or re.search(r"\bpor que\b", q):
         return None
     verbos, fim_ant = [], 0
     for m in _VERBO.finditer(q):
@@ -802,6 +856,14 @@ def responder(hist: Dict, pergunta: str) -> Dict:
     suposição e oferece a frase de confirmação, e só ela, igual, grava."""
     q, frase = _fold(pergunta), (pergunta or "").strip()
     dec = hist.get("formatura_decisoes") or {}
+    from . import ficha_aluno
+    tipo = None if q.startswith("confirmar:") else ficha_aluno.classificar(hist, pergunta, True)
+    if tipo:
+        citadas = _ucs_citadas(hist, pergunta)
+        if citadas:
+            hist["formatura_foco"] = citadas
+        return {"texto": ficha_aluno.responder(hist, pergunta, tipo),
+                "suggestions": sugestoes(auditar(hist, dec))}
     if eh_confirmacao(pergunta, hist):
         itens = hist["formatura_propostas"][frase]
         hist["formatura_decisoes"] = _aplicar(dec, itens) if itens else {}
