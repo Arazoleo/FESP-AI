@@ -30,7 +30,7 @@ cd "$REPO"
   # análise de gargalo por conversa inteira (LLM) — fecha o ponto cego do
   # oráculo de miss (resposta confiante-mas-errada, reformulação, abandono).
   docker exec "$CONTAINER" bash -lc \
-    "cd /app && python eval/analisar_conversas.py --max-llm 30" \
+    "cd /app && python eval/analisar_conversas.py --max-llm 10" \
     2>&1 | grep -vE "NotOpenSSL|warnings.warn|httpx:" || true
   # orquestração é I/O puro dos JSONL (sem embeddings) → roda no host, lê os
   # tickets que a triagem gravou no volume compartilhado.
